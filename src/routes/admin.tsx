@@ -1,5 +1,5 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { db } from "@/integrations/firebase/client";
 import { ref as dbRef, onValue, update, remove, push } from 'firebase/database';
 import { Button } from "@/components/ui/button";
@@ -63,10 +63,21 @@ function AdminPage() {
   const [chatMessages, setChatMessages] = useState<any[]>([]);
   const [newChatMessage, setNewChatMessage] = useState("");
   const [messageSearch, setMessageSearch] = useState("");
+  const chatContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Admin credentials
   const ADMIN_EMAIL = "sonudrg9621@gmail.com";
   const ADMIN_PASSWORD = "12121212";
+
+  // Load persisted auth state
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem("admin_authenticated");
+      if (stored === "1") setIsAuthenticated(true);
+    } catch (e) {
+      // ignore
+    }
+  }, []);
 
   // Helper function to format date safely
   const formatDateTime = (dateString: string | undefined | null) => {
@@ -80,14 +91,53 @@ function AdminPage() {
     }
   };
 
+  const safeTs = (s: string | undefined | null) => {
+    if (!s) return 0;
+    const t = Date.parse(s);
+    return isNaN(t) ? 0 : t;
+  };
+
+  const formatTime = (dateString: string | undefined | null) => {
+    if (!dateString) return 'Just now';
+    try {
+      const d = new Date(dateString);
+      if (isNaN(d.getTime())) return 'Just now';
+      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    } catch {
+      return 'Just now';
+    }
+  };
+
+  const formatDateShort = (dateString: string | undefined | null) => {
+    if (!dateString) return '';
+    try {
+      const d = new Date(dateString);
+      if (isNaN(d.getTime())) return '';
+      return d.toLocaleDateString();
+    } catch {
+      return '';
+    }
+  };
+
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
-    if (email === ADMIN_EMAIL && password === ADMIN_PASSWORD) {
+    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedPass = password.trim();
+    if (normalizedEmail === ADMIN_EMAIL.toLowerCase() && normalizedPass === ADMIN_PASSWORD) {
       setIsAuthenticated(true);
+      try { localStorage.setItem("admin_authenticated", "1"); } catch {}
       toast.success("Admin login successful");
     } else {
       toast.error("Invalid credentials");
     }
+  };
+
+  const handleLogout = () => {
+    setIsAuthenticated(false);
+    try { localStorage.removeItem("admin_authenticated"); } catch {}
+    setEmail("");
+    setPassword("");
+    toast("Logged out");
   };
 
   useEffect(() => {
@@ -101,9 +151,7 @@ function AdminPage() {
           id: key,
           ...(value as any),
         }));
-        setIssues(issuesArray.sort((a, b) => 
-          new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-        ));
+        setIssues(issuesArray.sort((a, b) => safeTs(b.created_at) - safeTs(a.created_at)));
         
         // Fetch comment counts for each issue
         issuesArray.forEach((issue) => {
@@ -141,7 +189,7 @@ function AdminPage() {
           const messages = Object.entries(chatData).map(([key, value]) => ({
             id: key,
             ...(value as any),
-          })).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+            })).sort((a, b) => safeTs(b.created_at) - safeTs(a.created_at));
 
           if (messages.length > 0) {
             const lastMsg = messages[0];
@@ -161,9 +209,7 @@ function AdminPage() {
           }
         });
         
-        setConversations(convs.sort((a, b) => 
-          new Date(b.lastMessageTime).getTime() - new Date(a.lastMessageTime).getTime()
-        ));
+        setConversations(convs.sort((a, b) => safeTs(b.lastMessageTime) - safeTs(a.lastMessageTime)));
       } else {
         setConversations([]);
       }
@@ -187,7 +233,7 @@ function AdminPage() {
         const messagesArray = Object.entries(data).map(([key, value]) => ({
           id: key,
           ...(value as any),
-        })).sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+        })).sort((a, b) => safeTs(a.created_at) - safeTs(b.created_at));
         
         console.log("Processed messages:", messagesArray);
         setChatMessages(messagesArray);
@@ -282,6 +328,17 @@ function AdminPage() {
     }
   }, [selectedConversation, chatMessages]);
 
+  // Auto-scroll chat to bottom when messages update
+  useEffect(() => {
+    try {
+      if (chatContainerRef.current) {
+        chatContainerRef.current.scrollTo({ top: chatContainerRef.current.scrollHeight, behavior: 'smooth' });
+      }
+    } catch (e) {
+      // ignore
+    }
+  }, [chatMessages]);
+
   const openPhotoModal = (photoUrl: string) => {
     setCurrentPhoto(photoUrl);
     setZoomLevel(1);
@@ -361,11 +418,7 @@ function AdminPage() {
         const commentsArray = Object.entries(data).map(([key, value]) => ({
           id: key,
           ...(value as any),
-        })).sort((a, b) => {
-          const dateA = a.created_at ? new Date(a.created_at).getTime() : Date.now();
-          const dateB = b.created_at ? new Date(b.created_at).getTime() : Date.now();
-          return dateA - dateB;
-        });
+        })).sort((a, b) => safeTs(a.created_at) - safeTs(b.created_at));
         setComments(prev => ({ ...prev, [selectedIssue.id]: commentsArray }));
       } else {
         setComments(prev => ({ ...prev, [selectedIssue.id]: [] }));
@@ -515,6 +568,11 @@ function AdminPage() {
           <div className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Authority workspace</div>
           <h1 className="mt-2 font-display text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-foreground">Admin Dashboard</h1>
           <p className="text-muted-foreground mt-2 text-xs sm:text-sm md:text-base">Filter, triage, and resolve civic reports across departments.</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={handleLogout} className="h-8 sm:h-9">
+            Logout
+          </Button>
         </div>
       </div>
       <div className="gold-rule mt-3 mb-4 md:mb-6 lg:mb-8" />
@@ -700,7 +758,7 @@ function AdminPage() {
                               </Button>
                             </div>
                             <div className="text-[10px] sm:text-xs text-muted-foreground mt-0.5">
-                              {new Date(i.created_at).toLocaleDateString()} • {new Date(i.created_at).toLocaleTimeString()}
+                              {formatDateTime(i.created_at)}
                             </div>
                           </TableCell>
                           <TableCell className="hidden sm:table-cell text-xs sm:text-sm">
@@ -870,7 +928,7 @@ function AdminPage() {
                                 </Badge>
                               )}
                               <span className="text-[9px] sm:text-[10px] text-muted-foreground">
-                                {new Date(conv.lastMessageTime).toLocaleDateString()}
+                                {formatDateShort(conv.lastMessageTime)}
                               </span>
                             </div>
                           </div>
@@ -925,7 +983,7 @@ function AdminPage() {
                   </div>
                 </div>
 
-                <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3 sm:space-y-4 smooth-scroll bg-gradient-to-b from-background to-secondary/5">
+                <div ref={chatContainerRef} className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3 sm:space-y-4 smooth-scroll bg-gradient-to-b from-background to-secondary/5">
                   {chatMessages.length === 0 ? (
                     <div className="text-center py-12 sm:py-16 text-muted-foreground">
                       <MessageCircle className="h-10 w-10 sm:h-12 sm:w-12 mx-auto mb-3 opacity-50" />
@@ -963,7 +1021,7 @@ function AdminPage() {
                             </div>
                             <div className="flex items-center gap-1 mt-1 text-[9px] sm:text-[10px] text-muted-foreground">
                               <Clock className="h-2 w-2 sm:h-2.5 sm:w-2.5" />
-                              {new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                              {formatTime(msg.created_at)}
                               {msg.read && isOwn && <CheckCheck className="h-2 w-2 sm:h-2.5 sm:w-2.5 text-success" />}
                             </div>
                           </div>
@@ -1207,8 +1265,8 @@ function AdminPage() {
               <div>
                 <Label className="text-sm sm:text-base font-medium">Timestamps</Label>
                 <div className="mt-2 space-y-1 text-[10px] sm:text-sm text-muted-foreground">
-                  <div>Created: {new Date(selectedIssue.created_at).toLocaleString()}</div>
-                  <div>Updated: {new Date(selectedIssue.updated_at).toLocaleString()}</div>
+                  <div>Created: {formatDateTime(selectedIssue.created_at)}</div>
+                  <div>Updated: {formatDateTime(selectedIssue.updated_at)}</div>
                 </div>
               </div>
 
